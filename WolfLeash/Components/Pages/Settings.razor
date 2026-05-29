@@ -1,6 +1,387 @@
 @page "/Settings"
-<h3>Coming Soon</h3>
+@using System.Text
+@using Tomlyn
+@using Tomlyn.Model
+@inject Api Api
+@inject IConfiguration Configuration
+@inject WolfLeashDbContext Context
+
+<h3>Settings</h3>
+
+<Tabs>
+    <Tab Title="Connection &amp; Health">
+        <Content>
+            <Card>
+                <CardBody>
+                    <CardTitle>Wolf connection</CardTitle>
+                    <table class="table">
+                        <tbody>
+                            <tr>
+                                <th scope="row">Effective base address</th>
+                                <td><code>@(_baseAddress ?? "unknown")</code></td>
+                            </tr>
+                            <tr>
+                                <th scope="row">WOLF_SOCKET_PATH</th>
+                                <td>
+                                    @if (string.IsNullOrEmpty(_socketPath))
+                                    {
+                                        <span class="text-muted">not set (using Wolf default)</span>
+                                    }
+                                    else
+                                    {
+                                        <code>@_socketPath</code>
+                                    }
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Reachability</th>
+                                <td>
+                                    @if (_wolfReachable is null)
+                                    {
+                                        <Spinner />
+                                    }
+                                    else if (_wolfReachable == true)
+                                    {
+                                        <Badge Color="BadgeColor.Success">OK</Badge>
+                                        <span class="ms-2 text-muted">@_profileCount profile(s) returned</span>
+                                    }
+                                    else
+                                    {
+                                        <Badge Color="BadgeColor.Danger">Unreachable</Badge>
+                                    }
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Paired clients</th>
+                                <td>
+                                    @if (_pairedClientCount is not null)
+                                    {
+                                        @_pairedClientCount
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">unavailable</span>
+                                    }
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    @if (_wolfReachable == false && !string.IsNullOrEmpty(_connectionError))
+                    {
+                        <Alert Color="AlertColor.Danger">
+                            <code>@_connectionError</code>
+                        </Alert>
+                    }
+
+                    <a href="/clients/pairing">Go to pairing requests</a>
+                </CardBody>
+            </Card>
+        </Content>
+    </Tab>
+
+    <Tab Title="Den-local config">
+        <Content>
+            <Card>
+                <CardBody>
+                    <CardTitle>wolf-den local configuration</CardTitle>
+                    <table class="table">
+                        <tbody>
+                            <tr>
+                                <th scope="row">Compatibility-tool path</th>
+                                <td>
+                                    @if (string.IsNullOrEmpty(_compatibilityToolsPath))
+                                    {
+                                        <span class="text-muted">
+                                            not configured (set <code>WOLF_COMPATIBILITY_TOOLS_PATH</code> or mount the tools directory)
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <code>@_compatibilityToolsPath</code>
+                                    }
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Covers mount (<code>/etc/wolf/covers</code>)</th>
+                                <td>
+                                    @if (_coversMountExists)
+                                    {
+                                        <Badge Color="BadgeColor.Success">mounted</Badge>
+                                    }
+                                    else
+                                    {
+                                        <Badge Color="BadgeColor.Secondary">not mounted</Badge>
+                                    }
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Orphan apps (in SQLite, not in any profile)</th>
+                                <td>
+                                    @if (_orphanAppCount is not null)
+                                    {
+                                        @_orphanAppCount
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">unavailable</span>
+                                    }
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">wolf-den data volume</th>
+                                <td><code>@_dataVolumePath</code></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </CardBody>
+            </Card>
+        </Content>
+    </Tab>
+
+    <Tab Title="Active sessions">
+        <Content>
+            <Card>
+                <CardBody>
+                    <CardTitle>Active stream sessions</CardTitle>
+                    @if (_sessions is null)
+                    {
+                        <Spinner />
+                    }
+                    else if (!string.IsNullOrEmpty(_sessionsError))
+                    {
+                        <Alert Color="AlertColor.Warning">
+                            Could not read sessions: <code>@_sessionsError</code>
+                        </Alert>
+                    }
+                    else if (_sessions.Count == 0)
+                    {
+                        <p class="text-muted">No active sessions.</p>
+                    }
+                    else
+                    {
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>App</th>
+                                    <th>Client</th>
+                                    <th>Client IP</th>
+                                    <th>Resolution</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var session in _sessions)
+                                {
+                                    <tr>
+                                        <td>@AppTitleFor(session.App_id)</td>
+                                        <td><code>@session.Client_id</code></td>
+                                        <td>@session.Client_ip</td>
+                                        <td>@($"{session.Video_width}x{session.Video_height}@{session.Video_refresh_rate}")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </CardBody>
+            </Card>
+        </Content>
+    </Tab>
+
+    <Tab Title="Server (read-only)">
+        <Content>
+            <Card>
+                <CardBody>
+                    <CardTitle>Wolf server config</CardTitle>
+                    @if (!_serverConfigReadable)
+                    {
+                        <Alert Color="AlertColor.Info">
+                            <code>@ServerConfigPath</code> is not readable. Mount Wolf's <code>/etc/wolf</code>
+                            directory into this container to display the server configuration here.
+                        </Alert>
+                    }
+                    else
+                    {
+                        <table class="table">
+                            <tbody>
+                                <tr>
+                                    <th scope="row">Hostname</th>
+                                    <td>@DisplayOrUnknown(_serverHostname)</td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">support_hevc</th>
+                                    <td>@DisplayCodec(_supportHevc)</td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">support_av1</th>
+                                    <td>@DisplayCodec(_supportAv1)</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <p class="text-muted">Read-only view. Edit Wolf's config file directly to change these.</p>
+                    }
+                </CardBody>
+            </Card>
+        </Content>
+    </Tab>
+
+    <Tab Title="Overview">
+        <Content>
+            <Card>
+                <CardBody>
+                    <CardTitle>Disk usage</CardTitle>
+                    <DiskUsage />
+                </CardBody>
+            </Card>
+        </Content>
+    </Tab>
+</Tabs>
 
 @code {
+    private const string ServerConfigPath = "/etc/wolf/cfg/config.toml";
+    private const string CoversPath = "/etc/wolf/covers";
 
+    private string? _baseAddress;
+    private string? _socketPath;
+    private bool? _wolfReachable;
+    private int _profileCount;
+    private int? _pairedClientCount;
+    private string? _connectionError;
+
+    private string? _compatibilityToolsPath;
+    private bool _coversMountExists;
+    private int? _orphanAppCount;
+    private string _dataVolumePath = "";
+
+    private List<StreamSession>? _sessions;
+    private string? _sessionsError;
+    private readonly Dictionary<string, string> _appTitles = new();
+
+    private bool _serverConfigReadable;
+    private string? _serverHostname;
+    private bool? _supportHevc;
+    private bool? _supportAv1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _baseAddress = Api.GeneratedClient.BaseUrl;
+        _socketPath = Configuration["SOCKET_PATH"];
+        _compatibilityToolsPath = Configuration["COMPATIBILITY_TOOLS_PATH"];
+        _coversMountExists = Directory.Exists(CoversPath);
+        _dataVolumePath = Path.Join(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "wolf-den");
+
+        ICollection<Profile> profiles = [];
+        try
+        {
+            profiles = await Api.GetProfilesAsync();
+            _wolfReachable = true;
+            _profileCount = profiles.Count;
+        }
+        catch (Exception e)
+        {
+            _wolfReachable = false;
+            _connectionError = e.Message;
+        }
+
+        foreach (var app in profiles.SelectMany(p => p.Apps))
+            _appTitles[app.Id] = app.Title;
+
+        try
+        {
+            var clients = await Api.GetClientsAsync();
+            _pairedClientCount = clients?.Count;
+        }
+        catch
+        {
+            _pairedClientCount = null;
+        }
+
+        try
+        {
+            var profileAppIds = profiles.SelectMany(p => p.Apps).Select(a => a.Id).ToHashSet();
+            _orphanAppCount = Context.Apps
+                .Select(a => a.AppId)
+                .ToList()
+                .Count(id => !profileAppIds.Contains(id));
+        }
+        catch
+        {
+            _orphanAppCount = null;
+        }
+
+        try
+        {
+            var sessions = await Api.GetSessionsAsync();
+            _sessions = sessions?.ToList() ?? [];
+        }
+        catch (Exception e)
+        {
+            _sessions = [];
+            _sessionsError = e.Message;
+        }
+
+        ReadServerConfig();
+    }
+
+    private string AppTitleFor(string? appId)
+    {
+        if (string.IsNullOrEmpty(appId)) return "unknown";
+        return _appTitles.TryGetValue(appId, out var title) ? title : appId;
+    }
+
+    private void ReadServerConfig()
+    {
+        if (!File.Exists(ServerConfigPath)) return;
+
+        try
+        {
+            var toml = File.ReadAllText(ServerConfigPath);
+            var model = Toml.ToModel(toml);
+            _serverConfigReadable = true;
+
+            _serverHostname = FindString(model, "hostname");
+            _supportHevc = FindBool(model, "support_hevc");
+            _supportAv1 = FindBool(model, "support_av1");
+        }
+        catch
+        {
+            _serverConfigReadable = false;
+        }
+    }
+
+    // Wolf config keys may live at the top level or nested in a sub-table, so
+    // search recursively for the first matching key.
+    private static string? FindString(TomlTable table, string key)
+        => FindValue(table, key) is string s ? s : null;
+
+    private static bool? FindBool(TomlTable table, string key)
+        => FindValue(table, key) is bool b ? b : null;
+
+    private static object? FindValue(TomlTable table, string key)
+    {
+        if (table.TryGetValue(key, out var value))
+            return value;
+
+        foreach (var child in table.Values)
+        {
+            switch (child)
+            {
+                case TomlTable nested when FindValue(nested, key) is { } found:
+                    return found;
+                case TomlTableArray array:
+                    foreach (var item in array)
+                        if (FindValue(item, key) is { } arrFound)
+                            return arrFound;
+                    break;
+            }
+        }
+
+        return null;
+    }
+
+    private static string DisplayOrUnknown(string? value)
+        => string.IsNullOrEmpty(value) ? "not present in config" : value;
+
+    private static string DisplayCodec(bool? value)
+        => value is null ? "not present in config" : (value.Value ? "enabled" : "disabled");
 }
